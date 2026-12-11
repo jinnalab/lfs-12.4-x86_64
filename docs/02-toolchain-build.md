@@ -1,21 +1,21 @@
-# 02 — Toolchain Isolation, Native Build, and SysVinit Configuration
+# 02 — Building the Compiler Toolchain and Startup System
 
-## 1. Two-Stage Toolchain Bootstrap
+## 1. Why the Build Happens in Two Stages
 
-Building LFS 12.4 from source separates the build into two stages so host libraries from Arch Linux never leak into the target system:
+If you compile a new operating system directly on a host machine, programs can accidentally link against the host's software libraries. LFS 12.4 avoids this with a two-step build:
 
-1. **Cross-Toolchain (`$LFS/tools`):** Compiled `Binutils 2.45` (Pass 1) and `GCC 15.2.0` (Pass 1) targeting `x86_64-lfs-linux-gnu`, followed by Linux `6.16.1` sanitized API headers and `Glibc 2.42` linked against the isolated cross-compiler.
-2. **Chroot Environment:** Mounted virtual kernel filesystems (`/dev`, `/dev/pts`, `/proc`, `/sys`, `/run`) under `$LFS`, entered `chroot`, and natively rebuilt `Glibc 2.42`, `Binutils 2.45`, `GCC 15.2.0`, `Bash 5.3`, `Coreutils`, `IPRoute2`, `Kmod`, and `systemd-udev 257.8`.
+1. **Temporary Cross-Toolchain (`$LFS/tools`):** First, we compile an isolated set of build tools (`Binutils 2.45`, `GCC 15.2.0`, Linux `6.16.1` headers, and `Glibc 2.42`) that only look inside the `$LFS` folder.
+2. **Locked `chroot` Build:** Next, we switch the root directory into `$LFS` using `chroot` so the host OS is completely hidden, and compile the final system packages (`Glibc 2.42`, `GCC 15.2.0`, `Bash 5.3`, `Coreutils`, `IPRoute2`, and `systemd-udev 257.8`) from scratch.
 
-## 2. Binary Footprint Optimization (DWARF Stripping)
+## 2. Saving Disk Space with Symbol Stripping
 
-Compiling GCC and Glibc with default debug flags generates hundreds of megabytes of DWARF debugging sections inside shared libraries and executables. After completing toolchain testsuites, debug symbols were stripped safely using `strip --strip-debug` on static libraries and `strip --strip-unneeded` on binaries and non-active shared libraries to reduce disk footprint and speed up dynamic linking.
+By default, compilers pack extra debugging notes (DWARF symbols) inside compiled programs and libraries so developers can trace crashes. Once the build tests passed, we ran the `strip` tool to remove those unused debugging notes—cutting hundreds of megabytes of extra disk usage and helping programs load faster.
 
-## 3. SysVinit Runlevels and System Locale
+## 3. How SysVinit Starts the System
 
-Unlike distributions managed by `systemd`, LFS 12.4 uses **SysVinit 3.14** paired with standalone **systemd-udev 257.8**:
+Instead of `systemd`, LFS 12.4 uses classic **SysVinit 3.14** startup scripts paired with **systemd-udev 257.8** for hardware detection:
 
-* `/etc/inittab` sets `id:3:initdefault:` for multi-user console boot and spawns six `agetty` virtual terminals (`tty1`–`tty6`).
-* `/etc/rc.d/rcS.d/` executes early hardware initialization (`mountvirtfs`, `udev`, `swap`, `checkfs`, `mountfs`, and `sysctl`).
-* `/etc/rc.d/rc3.d/` starts the system logger (`sysklogd`) and static network bootscripts (`network`).
-* System locale is configured for `en_US.UTF-8` via `/etc/profile` and `/etc/locale.conf`.
+* `/etc/inittab` sets `runlevel 3` (multi-user text console) as the default mode and opens six login terminals (`tty1`–`tty6`).
+* `/etc/rc.d/rcS.d/` runs early boot tasks such as checking the disk (`checkfs`), mounting filesystems (`mountfs`), and loading kernel settings (`sysctl`).
+* `/etc/rc.d/rc3.d/` starts background logging (`sysklogd`) and turns on networking (`network`).
+* `/etc/locale.conf` and `/etc/profile` set the system language and character encoding to `en_US.UTF-8`.
