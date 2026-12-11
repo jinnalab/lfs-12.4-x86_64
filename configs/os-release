@@ -1,0 +1,6 @@
+NAME="Linux From Scratch"
+VERSION="12.4"
+ID=lfs
+PRETTY_NAME="Linux From Scratch 12.4"
+VERSION_CODENAME="lfs"
+HOME_URL="https://www.linuxfromscratch.org/lfs/"
