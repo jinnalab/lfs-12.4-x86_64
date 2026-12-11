@@ -1,29 +1,27 @@
-# 01 — Disk Partitioning, Kernel Configuration, and GRUB Bootloader
+# 01 — Disk Setup, Kernel Drivers, and Bootloader (GRUB)
 
-## 1. GPT Disk Geometry for Legacy BIOS
+## 1. How the 30 GiB Virtual Disk Is Divided
 
-Although VirtualBox was configured with **Legacy BIOS** firmware rather than UEFI, the 30 GiB target disk (`lfs_1.vhd`) uses a **GUID Partition Table (GPT)** layout:
+This VM boots in **Legacy BIOS** mode using a modern **GPT** partition layout on the 30 GiB virtual disk (`lfs_1.vhd`). Because GPT disks do not leave empty space after the first sector like older MBR disks do, the bootloader needs its own tiny partition:
 
-| Partition | Type / Code | Size | Filesystem / Role |
+| Partition | Type / Code | Size | Purpose |
 | :--- | :--- | :--- | :--- |
-| `/dev/sda1` (or boot partition) | `BIOS boot` (`ef02`) | `1 MiB` (sectors `2048–4095`) | Raw unformatted space for GRUB `core.img` |
-| Root partition | `Linux filesystem` (`8300`) | `~29.9 GiB` | `ext4` root filesystem (`/`) |
+| Boot partition | `BIOS boot` (`ef02`) | `1 MiB` (sectors `2048–4095`) | Raw unformatted space where GRUB stores its core boot code |
+| Root partition (`/`) | `Linux filesystem` (`8300`) | `~29.9 GiB` | Formatted as `ext4` to hold the entire Linux OS |
 
-Because GPT lacks the 63-sector post-MBR gap used by MBR disks, `grub-install --target=i386-pc` requires a dedicated `1 MiB` `BIOS boot` partition (`ef02`) to embed Stage 1.5 (`core.img`) without overwriting filesystem metadata.
+## 2. Preventing Boot Errors When Drive Names Change (`sdb` to `sda`)
 
-## 2. Device Shift Resilience (`sdb` to `sda`)
+While building LFS from the host system, the virtual disk showed up as the second drive (`/dev/sdb`). When booted on its own inside VirtualBox, it became the first drive (`/dev/sda`).
 
-During initial partitioning and chroot compilation from the Arch Linux host environment, the virtual disk was attached as a secondary drive (`/dev/sdb`). When booted standalone inside VirtualBox as the primary SATA drive, the kernel enumerated it as `/dev/sda`.
+If config files hardcode `/dev/sdb1`, the system fails to boot as soon as the drive letter changes. To avoid this:
+* `/boot/grub/grub.cfg` finds the root partition using its unique hardware ID (`PARTUUID=...`).
+* `/etc/fstab` mounts `/` using its filesystem `UUID=...`.
 
-To prevent boot panics across drive order changes:
-* `/boot/grub/grub.cfg` locates the root filesystem using `search --no-floppy --fs-uuid --set=root ...` and passes `root=PARTUUID=... ro` on the kernel command line.
-* `/etc/fstab` mounts `/` via `UUID` rather than hardcoded `/dev/sdX` device nodes.
+## 3. Booting Without an Initramfs Helper Image
 
-## 3. Monolithic Kernel 6.16.1 Drivers (No Initramfs)
+Most Linux distributions use a temporary helper file (`initrd` / `initramfs`) to load hard-drive drivers before mounting `/`. To keep startup simple and self-contained, those drivers were built directly into the Linux `6.16.1` kernel (`=y`):
 
-To boot directly into `/dev/sda1` without building an `initramfs` / `initrd` image, storage and root filesystem drivers were compiled directly into `vmlinuz-6.16.1-lfs-12.4` (`=y` rather than `=m`):
-
-* `CONFIG_ATA=y` and `CONFIG_SATA_AHCI=y` — VirtualBox SATA AHCI controller support.
-* `CONFIG_BLK_DEV_SD=y` — SCSI/SATA disk support (`/dev/sda`).
-* `CONFIG_EXT4_FS=y` — Root Ext4 filesystem driver.
-* `CONFIG_DEVTMPFS=y` and `CONFIG_DEVTMPFS_MOUNT=y` — Early `/dev` population before SysVinit starts `udevd`.
+* `CONFIG_SATA_AHCI=y` — Lets the kernel talk to VirtualBox's SATA controller.
+* `CONFIG_BLK_DEV_SD=y` — Detects SATA hard drives (`/dev/sda`).
+* `CONFIG_EXT4_FS=y` — Reads the `ext4` root filesystem immediately at boot.
+* `CONFIG_DEVTMPFS=y` and `CONFIG_DEVTMPFS_MOUNT=y` — Creates device files in `/dev` before startup scripts run.
